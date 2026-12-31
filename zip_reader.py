@@ -4,6 +4,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 from torchvision.transforms import Resize, ToTensor
 
+
 class ZipDataset(Dataset):
     classes = ("neutral", "sexy", "porn")
 

@@ -3,25 +3,12 @@ from zipfile import ZipFile
 
 import torch
 from torch import nn
-from torchvision.models import ResNet18_Weights, resnet18
-from torchvision.transforms import Normalize
 
+from config import TRAIN_MODEL, checkpoint_path, get_model_config
 from loaders import DatasetLoaders
+from models import create_model, get_normalize
 from validation import validate
 from zip_reader import ZipDataset
-
-
-def create_model(weights, num_classes):
-    model = resnet18(weights=weights)
-
-    model.requires_grad_(False)
-    model.fc = nn.Linear(model.fc.in_features, num_classes)
-
-    # keep the pretrained layers' running statistics fixed.
-    model.eval()
-    model.fc.train()
-
-    return model
 
 
 def train_one_batch(model, images, labels, loss_function, optimizer):
@@ -56,13 +43,17 @@ def train_one_epoch(model, loader, normalize, device, loss_function, optimizer):
 
 
 def main():
+    get_model_config(TRAIN_MODEL)
+    print("trainig model:", TRAIN_MODEL)
+    
+    destination = checkpoint_path(TRAIN_MODEL)
+    if destination.exists():
+        print("checkpoint exists conflict:", destination)
+        return
+
     zip_path = Path(__file__).resolve().parent.parent / "dataset.zip"
-  
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-  
-    weights = ResNet18_Weights.DEFAULT
-    preprocess = weights.transforms()
-    normalize = Normalize(mean=preprocess.mean, std=preprocess.std)
+    normalize = get_normalize(TRAIN_MODEL)
 
     with ZipFile(zip_path) as archive:
         dataset = ZipDataset(archive)
@@ -70,33 +61,35 @@ def main():
         print("training batches amount:", len(loaders.train))
         print("validation batches amount:", len(loaders.validation))
 
-        model = create_model(weights, num_classes=len(dataset.classes))
+        model, layer = create_model(TRAIN_MODEL, len(dataset.classes), pretrained=True)
         model = model.to(device)
         print("running on::", device)
 
         loss_function = nn.CrossEntropyLoss()
-        optimizer = torch.optim.SGD(model.fc.parameters(), lr=0.001)
+        optimizer = torch.optim.SGD(layer.parameters(), lr=0.001)
         training_loss = train_one_epoch(
-            model, 
-            loaders.train, 
-            normalize, 
-            device, 
-            loss_function, 
+            model,
+            loaders.train,
+            normalize,
+            device,
+            loss_function,
             optimizer
         )
-        
+
         print(f"avg training loss: {training_loss:.4f}")
 
-        checkpoint_path = zip_path.parent / "resnet18_epoch_1.pth"
         checkpoint = {
+            "model_name": TRAIN_MODEL,
             "epoch": 1,
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
             "classes": dataset.classes,
         }
 
-        torch.save(checkpoint, checkpoint_path)
-        print("checkpoint saved")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with destination.open("xb") as file:
+            torch.save(checkpoint, file)
+        print("checkpoint saved:", destination)
 
         validate(model, loaders.validation, normalize, device, loss_function, dataset.classes)
 
